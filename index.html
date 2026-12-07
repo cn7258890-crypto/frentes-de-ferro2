@@ -4467,7 +4467,7 @@ function arrowTo(x1, y1, x2, y2, col, wd) {
 // ---------- toque: arrastar, pinça, toque longo, desenhar ataque ----------
 const ptrs = new Map(); let pan = null, pinch = null, lp = null, moved = false;
 const ZMIN = () => cv.clientWidth / (M.W * 1.1), ZMAX = 14;
-cv.addEventListener('pointerdown', e => {
+cv.addEventListener('pointerdown', e => { { const bq = document.getElementById('batQ'); if (bq && !bq.hidden && e.button !== 2) bq.hidden = true; }
   if (!S) return;
   cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
   closeRadial();
@@ -4511,6 +4511,7 @@ const up = e => {
   if (pan && !moved) { const r = cv.getBoundingClientRect(), hu = unitAt(e.clientX - r.left, e.clientY - r.top); const hb = batAt(e.clientX - r.left, e.clientY - r.top); if (hb) { bSel = +hb.k; openPanel('bat'); request(); pan = null; return; } if (hu) { uSel = hu.list; openPanel('uni'); request(); pan = null; return; } const i = tileAt(e.clientX, e.clientY); if (mode === 'mar' && i < 0 && M.seas) { const r1 = cv.getBoundingClientRect(), mx = ((((e.clientX - r1.left - cam.x) / cam.z) % M.W) + M.W) % M.W, my = (e.clientY - r1.top - cam.y) / cam.z; let r = -1; for (let k = 0; k < seaPaths.length; k++) if (hit.isPointInPath(seaPaths[k], mx, my)) { r = k; break; } if (r < 0) r = SIM.seaAt(mx, my); if (r >= 0) { seaSel = r; sel = -1; openPanel('mar'); request(); pan = null; return; } } sel = i; if (i >= 0) openPanel('est'); request(); }
   pan = null;
 };
+cv.addEventListener('contextmenu', e => { e.preventDefault(); if (!S) return; const i = tileAt(e.clientX, e.clientY); clearTimeout(lp); pan = null; if (i < 0) return; if (S.t[i].o === S.player || SIM.batOk(P(), 'art', i)) batQuick(i, e.clientX, e.clientY); else radial(i, e.clientX, e.clientY); });
 cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
 cv.addEventListener('wheel', e => { if (!S) return; e.preventDefault(); const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top, z = Math.max(ZMIN(), Math.min(ZMAX, cam.z * (e.deltaY < 0 ? 1.15 : 0.87))); cam.x = mx - (mx - cam.x) * z / cam.z; cam.y = my - (my - cam.y) * z / cam.z; cam.z = z; request(); }, { passive: false });
 
@@ -5436,6 +5437,26 @@ window.__mus = () => MUS._st(); window.__musF = k => MUS.force(k);
 window.__musSeek = x => MUS._seek(x);
 // ---------- menu radial ----------
 function fromFor(i) { return SIM.N[i].map(n => n.j).find(j => S.t[j].o === S.player); }
+// atalho: posicionar artilharia e canhões direto na província (botão direito, ou toque longo → Canhões)
+function batQuick(i, x, y) { const c = P(); if (!c || !S.t[i]) return; closeRadial && closeRadial(); sel = i; request();
+  let Q = document.getElementById('batQ'); if (!Q) { Q = document.createElement('div'); Q.id = 'batQ'; Q.style.cssText = 'position:fixed;z-index:40;background:var(--panel,#14181c);border:1px solid #3a4a58;border-radius:10px;padding:10px 12px;box-shadow:0 8px 30px rgba(0,0,0,.6);max-height:86vh;overflow:auto;width:min(440px,94vw);font-size:14px'; document.body.appendChild(Q); }
+  const u = c.u || {}, ks = Object.keys(SIM.BATT).filter(k => !SIM.BATT[k].u || u[SIM.BATT[k].u]);
+  const max = k => { const B = SIM.BATT[k]; let m = Math.floor((c.mp || 0) / B.mp); for (const r in B.eq) m = Math.min(m, Math.floor((c[r] || 0) / B.eq[r])); return Math.max(0, m); };
+  const here = (c.bat || []).filter(b => SIM.batPos(b) === i), nm = { art: 'Artilharia pesada', rkt: 'Lança-foguetes', rg: 'Canhão ferroviário', aa: 'Antiaérea', at: 'Antitanque', cst: 'Artilharia costeira' };
+  const fmtEq = B => Object.entries(B.eq).map(([r, v]) => v + ' ' + ({ art: 'artilharia', rkt: 'foguetes', mot: 'caminhões', rg: 'canhão', aa: 'antiaéreos', at: 'antitanque', equip: 'armas' })[r]).join(' + ');
+  Q.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><b>Posicionar em ${esc(M.states[i].n)}</b><button id="bqX" style="min-width:40px">✕</button></div>
+  ${here.length ? `<p class="muted" style="margin:4px 0">Já aqui: ${here.map(b => b.n + '× ' + esc(SIM.BATT[b.k].n)).join(', ')}</p>` : ''}
+  ${ks.map(k => { const B = SIM.BATT[k], ok = SIM.batOk(c, k, i) || (B.coast && M.states[i].co && S.t[i].o === S.player), m = max(k);
+    return `<div style="display:flex;align-items:center;gap:6px;margin:6px 0;opacity:${ok ? 1 : 0.45}"><div style="flex:1"><b>${esc(B.n)}</b><br><span class="muted" style="font-size:12px">${fmtEq(B)} · ${B.mp}k homens · dá para ${m}${ok ? '' : B.rail ? ' · precisa de ferrovia (infra 3+)' : B.coast ? ' · só no litoral' : ' · província não é sua'}</span></div>
+    <input type="number" inputmode="numeric" min="1" max="${Math.max(1, m)}" value="${Math.min(1, m) || 1}" data-bqn="${k}" style="width:62px" ${ok && m ? '' : 'disabled'}><button data-bqm="${k}" ${ok && m ? '' : 'disabled'}>Máx</button><button data-bqk="${k}" class="red" ${ok && m ? '' : 'disabled'}>Pôr</button></div>`; }).join('')}
+  <p class="muted" style="font-size:12px;margin:4px 0 0">Digite quantas e toque em Pôr (ou Enter). Atalho: botão direito numa província sua; no celular, toque longo → Canhões.</p>`;
+  const W = Math.min(440, innerWidth * 0.94); Q.style.left = Math.max(6, Math.min(innerWidth - W - 6, (x || innerWidth / 2) - W / 2)) + 'px'; Q.style.top = Math.max(50, Math.min(innerHeight - 320, (y || 120) - 40)) + 'px'; Q.hidden = false;
+  const go = k => { const inp = Q.querySelector(`[data-bqn="${k}"]`), n = Math.max(1, Math.min(999, parseInt(inp.value, 10) || 1)); const r = SIM.batForm(S.player, k, n, i); if (typeof r === 'number') { const b = c.bat.find(q => q.id === r); toast('Baterias posicionadas', (b ? b.n : n) + '× ' + SIM.BATT[k].n + ' em ' + M.states[b ? b.at : i].n + '.'); batQuick(i, x, y); if (panel) renderPanel(true); } else toast('Não deu', r || 'Erro.'); request(); };
+  Q.querySelector('#bqX').onclick = () => { Q.hidden = true; };
+  Q.querySelectorAll('[data-bqk]').forEach(b => b.onclick = () => go(b.dataset.bqk));
+  Q.querySelectorAll('[data-bqm]').forEach(b => b.onclick = () => { Q.querySelector(`[data-bqn="${b.dataset.bqm}"]`).value = max(b.dataset.bqm); });
+  Q.querySelectorAll('[data-bqn]').forEach(inp => inp.onkeydown = e => { if (e.key === 'Enter') go(inp.dataset.bqn); });
+  const f = Q.querySelector('[data-bqn]:not([disabled])'); if (f && matchMedia('(pointer:fine)').matches) { f.focus(); f.select(); } }
 function radial(i, x, y) {
   sel = i; request();
   const t = S.t[i], mine = t.o === S.player, enemy = SIM.atWar(S.player, t.o);
@@ -5443,6 +5464,7 @@ function radial(i, x, y) {
   if (mine && t.c === S.player) { items.push(['Civil', () => build('civ', i)], ['Militar', () => build('mil', i)], ['Forte', () => build('fort', i)], ['Base aérea', () => build('ab', i)], ['Infra', () => build('inf', i)]); if (SIM.N[i].some(n => n.nav) || t.nb) items.push(['Estaleiro', () => build('dock', i)]); }
   if (enemy) items.push(['Atacar', () => { const f = fromFor(i); if (f == null) toast('Sem fronteira', 'Esse estado não faz fronteira com você.'); else order(f, i); }]);
   if (!mine && !enemy && S.C[t.o] && S.C[t.o].alive) items.push(['Guerra', () => war(t.o)]);
+  if (t.o === S.player || (SIM.batOk(P(), 'art', i))) items.push(['Canhões', () => batQuick(i, x, y)]);
   items.push(['Info', () => openPanel('est')]);
   const R = $('#radial'); R.innerHTML = items.map((it, k) => { const a = -Math.PI / 2 + k * 2 * Math.PI / items.length; return `<button style="left:${Math.cos(a) * 58}px;top:${Math.sin(a) * 58}px" data-k="${k}">${it[0]}</button>`; }).join('');
   R.style.left = Math.max(130, Math.min(innerWidth - 70, x)) + 'px'; R.style.top = Math.max(110, Math.min(innerHeight - 70, y)) + 'px'; R.hidden = false;
