@@ -3054,11 +3054,19 @@ const SIM = (function () {
       c.nst = c.nst.filter(g => !g.gone && Object.values(g.sh).some(v => v > 0)); } }
   // ======================= REGIÕES MARÍTIMAS E SUPREMACIA NAVAL (como no HOI4) =======================
   // o mar é dividido em regiões; cada uma calcula a sua supremacia pelas frotas em missão ali, pela aviação naval que alcança a região e pela inteligência
-  const SRG = 170; let SRN = null;
-  function seaReg(i) { const st = MAP.states[i]; if (!st) return ''; return Math.floor(st.x / SRG) + '_' + Math.floor(st.y / (SRG * 0.8)); }
-  function seaRegName(r) { if (!SRN || SRN.M !== MAP) { SRN = { M: MAP }; const best = {}; MAP.states.forEach((st, i) => { if (!st.co) return; const k = seaReg(i), v = (st.nb || 0) * 3 + (st.vp || 0); if (!best[k] || v > best[k][0]) best[k] = [v, i]; }); for (const k in best) { SRN[k] = 'Mar de ' + MAP.states[best[k][1]].n; SRN['@' + k] = best[k][1]; } } return SRN[r] || 'Alto-mar'; }
-  function regTile(r) { seaRegName(r); return SRN['@' + r] != null ? SRN['@' + r] : -1; }
-  function regCenter(r) { const [a, b] = r.split('_').map(Number); return { x: (a + 0.5) * SRG, y: (b + 0.5) * SRG * 0.8 }; }
+  // regiões marítimas estratégicas do HOI4 (nomes e formas das strategicregions, gravadas no mapa)
+  let SEAI = null;
+  function seaIdx() { if (SEAI && SEAI.M === MAP) return SEAI; SEAI = { M: MAP, g: null, tile: {}, near: new Map(), coast: {} }; const sg = MAP.sgrid;
+    if (sg) { const g = new Int16Array(sg.w * sg.h); let p = 0; for (let k = 0; k < sg.r.length; k += 2) { g.fill(sg.r[k], p, p + sg.r[k + 1]); p += sg.r[k + 1]; } SEAI.g = g; }
+    const best = {}; MAP.states.forEach((st, i) => { if (st.sr == null) return; (SEAI.coast[st.sr] = SEAI.coast[st.sr] || []).push(i); const v = (st.nb || 0) * 3 + (st.vp || 0) + 1; if (!best[st.sr] || v > best[st.sr][0]) best[st.sr] = [v, i]; }); for (const k in best) SEAI.tile[k] = best[k][1]; return SEAI; }
+  function seaAt(x, y) { const I = seaIdx(), sg = MAP.sgrid; if (!sg || !I.g) return -1; const gx = ((Math.floor(x / sg.k) % sg.w) + sg.w) % sg.w, gy = Math.floor(y / sg.k); if (gy < 0 || gy >= sg.h) return -1; return I.g[gy * sg.w + gx]; }
+  function seaReg(i) { const st = MAP.states[i]; if (!st || !MAP.seas) return -1; if (st.sr != null) return st.sr; const I = seaIdx(); if (I.near.has(i)) return I.near.get(i); const sg = MAP.sgrid; let r = -1;
+    if (sg) { const cx = Math.floor(st.x / sg.k), cy = Math.floor(st.y / sg.k); for (let d = 0; d <= 40 && r < 0; d++) for (let dy = -d; dy <= d && r < 0; dy++) for (let dx = -d; dx <= d; dx++) { if (Math.max(Math.abs(dx), Math.abs(dy)) !== d) continue; const y = cy + dy; if (y < 0 || y >= sg.h) continue; const v = I.g[y * sg.w + (((cx + dx) % sg.w) + sg.w) % sg.w]; if (v >= 0) { r = v; break; } } }
+    I.near.set(i, r); return r; }
+  function seaRegName(r) { const s = MAP.seas && MAP.seas[r]; return s ? s.n : 'Alto-mar'; }
+  function regTile(r) { const t = seaIdx().tile[r]; return t != null ? t : -1; }
+  function regCoast(r) { return seaIdx().coast[r] || []; }
+  function regCenter(r) { const s = MAP.seas && MAP.seas[r]; return s ? { x: s.x, y: s.y } : { x: -9999, y: -9999 }; }
   function seaPres(c, r) { // poder naval de um país numa região: grupos em missão contam inteiros; o resto da frota fica perto das bases
     if (!c || !c.alive) return 0; let p = 0; const q = (1 + 0.06 * (c.res.nav || 0)) * (1 + admK(c));
     for (const g of c.nst || []) { const at = nstPos(g); if (seaReg(at) !== r) continue; const w = nstActive(g) ? ({ patrol: 1, strike: 1.25, escort: 0.7, raid: 0.35 })[g.mis] || 0.5 : 0.25; p += (fpow(g.sh, c) + (g.sh.ss || 0) * 0.5) * w * (g.hp || 1); }
@@ -3070,7 +3078,11 @@ const SIM = (function () {
     const k = c.tag + '|' + r + '|' + S.day; if (RSUP[k] != null) return RSUP[k]; if (Object.keys(RSUP).length > 4000) for (const x in RSUP) delete RSUP[x];
     let mine = seaPres(c, r), foes = 0; for (const t of S.order) { const X = S.C[t]; if (!X.alive || t === c.tag) continue; if (atWar(t, c.tag)) foes += seaPres(X, r); else if ((c.fac && X.fac === c.fac) || X.overlord === c.tag) mine += seaPres(X, r) * 0.7; }
     const intel = c.ag && c.ag.nets ? 1.05 : 1; return RSUP[k] = Math.max(0, Math.min(1, (mine * intel + 1) / (mine * intel + foes + 2))); }
-  function routeRegs(a, b) { const A = MAP.states[a], B = MAP.states[b], set = new Set([seaReg(a), seaReg(b)]); const n = Math.ceil(Math.hypot(B.x - A.x, B.y - A.y) / 60); for (let k = 1; k < n; k++) { const x = A.x + (B.x - A.x) * k / n, y = A.y + (B.y - A.y) * k / n; set.add(Math.floor(x / SRG) + '_' + Math.floor(y / (SRG * 0.8))); } return [...set]; }
+  function routeRegs(a, b) { const A = MAP.states[a], B = MAP.states[b], set = new Set([seaReg(a), seaReg(b)]); let dx = B.x - A.x; if (Math.abs(dx) > MAP.W / 2) dx -= Math.sign(dx) * MAP.W; const n = Math.ceil(Math.hypot(dx, B.y - A.y) / 20); for (let k = 1; k < n; k++) { const v = seaAt(A.x + dx * k / n, A.y + (B.y - A.y) * k / n); if (v >= 0) set.add(v); } set.delete(-1); return [...set]; }
+  function seaInfo(r) { // quem está numa região marítima: poder estimado, grupos e batalhas
+    const out = []; for (const t of S.order) { const X = S.C[t]; if (!X || !X.alive) continue; const gs = (X.nst || []).filter(g => seaReg(nstPos(g)) === r); const p = seaPres(X, r); if (p < 0.5 && !gs.length) continue;
+      out.push({ tag: t, p, gs: gs.map(g => ({ id: g.id, nm: g.nm, mis: g.mis, sh: g.sh, hp: g.hp == null ? 1 : g.hp, act: nstActive(g) })) }); }
+    out.sort((a, b) => b.p - a.p); const bat = (S.nbat || []).filter(nb => nb.st === 'on' && seaReg(nb.z) === r).map(nb => nb.id); return { list: out, bat }; }
   function routeSup(c, a, b) { let m = 1, worst = null; for (const r of routeRegs(a, b)) { const v = regSup(c, r); if (v < m) { m = v; worst = r; } } return { sup: m, worst, name: worst ? seaRegName(worst) : '' }; }
   // ======================= MARINHA COMO NO HOI4: BASES, ALCANCE, MISSÕES, COMBOIOS E BATALHAS =======================
   const NZ = 70, NMIS = { patrol: 'Patrulha', strike: 'Força de ataque', escort: 'Escolta de comboios', raid: 'Caça a comboios', none: 'Sem missão' };
@@ -3935,7 +3947,7 @@ const SIM = (function () {
 
   return {
     get S() { return S; }, get MAP() { return MAP; }, setMap, load(st) { S = st; S.dirty = 1; recalc(); for (const t of S.order) { const c = S.C[t]; if (!c.air) { const d = (SCEN[S.scen].countries || {})[t] || {}; Object.assign(c, { rb: { ind: c.res.ind, land: c.res.land, doct: c.res.doct }, slots: [], rq: [], autoRes: true, arm: 0, tanks: 0, air: { ftr: 0, cas: 0, bmb: 0 }, navy: { dd: 0, ss: 0, cr: 0, bb: 0, cv: 0 }, shipP: 0, as: {}, raid: 0, nl: 0 }); initTech(c, d, c.civT + c.milT); initForces(c, d); } else techStats(c); if (c.laws.tax == null) c.laws.tax = 1; if (!c.gdp) econMonth(c); if (!c.gens) { c.gens = []; c.ga = {}; c.gm = {}; initGens(c); } if (!c.lines) { c.lines = []; c.nlines = []; c.art = c.art || 0; c.mot = c.mot || 0; c.rf = {}; c.autoProd = true; manageLines(c); } } }, newGame, tick, choose, declareWar, dateStr, atWar,
-    get N() { return D.N; }, genXP, incSet, INC, guarSet, guarOf, nstRule, navRally, seaReg, seaRegName, regSup, routeSup, AWOK, AWM, blitzG, blitzA, airCmds, airHire, airSet, airK, ATRA, polLv, polSet, polName, POLD, polMax, isCoreOf, genHire, genPromote, ARMY_MAX, terrOf, winterAt, TERRN, adms, admHire, admSet, admK, ATR, indList, icwOpt, icwStart, expOK, expSend, expBack, expList, relOf, relImprove, bunkerInvest, bunkerK, FGOAL, setFocAuto, TFX, famOf, leadProt, inCivil, heirSet, makePeace, ctlDo, MOV, OPS, agBuild, agUpgrade, agFree, agCI, agNet, agMax, opStart, opCancel, opChance, aidSend, isPort, BATT, batForm, batMove, batSplit, batMerge, batDisband, batSup, batPos, batOk, slotsUsed, fuelDemand, trainAdd, trainCancel, trainDeploy, trainFrac, trainDays, trainLoc, setSea, seaDist, NZ, NMIS, NPH, navRange, nBases, nstBase, nstMission, nstRebase, convoyRoutes, routeEff, nstActive, shCount, BAT, TPL_MAX_W, TPL_MAX_N, tplStats, tplInit, tplSave, tplDel, tplOf, recruitTpl, dvSync, dvFront, armyDivs, armyNew, armyAdd, armyFill, armyFree, armyDel, armySet, supplyMap, supplyAt, frontSup, AWM, AWOK, AW_ZONE, awForm, awRebase, awMission, awSplit, awMerge, awDisband, awFree, awCap, awAt, awBase, awBases, awRange, awDays, awPow, awZoneTiles, nstForm, nstMove, nstHome, nstSplit, nstMerge, nstPos, nstDays, homePort, nearAB, garrForm, garrToFront, factoryTile, garrPos, moveDays, garrNew, garrMove, garrSplit, garrMerge, garrDisband, garrFree, garrReach, detTargets, splitDet, splitAgain, mergeDet, retargetDet, facScore, facRank, facLeader, kickFac, slaveRevolt, buildNukes, nkCost, nukeCap, NK_BATCH, NK_DAYS, artFx, bmRange, bmTargets, missileStrike, startChem, setChemShare, chemTargets, gasAttack, chemAffinity, startNuc, setNucShare, nucCost, rusPact, startNuclear, midnight, apocalypse, leaveFac, lostFrac, termChance, planFleet, disbandFleet, FMIS, fpow, warScore, offerTerms, structHit, planInvasion, cancelInvasion, invTargets, invPorts, invCap, invSup, convoys, convoyUsed, convoyNeed, prepDays, sbShare, sbTarget, isPort, tacticalNuke, vDemand, vassalsOf, vLvlName, nukeHell, hellNukers, parousia, submundo, askLaunch, worldDead, openHell, hellCap, allyScore, makeAlly, stateGDP: stateGDPmap, popOf, milCost, econMonth, NUKEBASE, nukeChance, ATRO, get TK() { return TK; }, get GPORT() { return GPORT; }, setGens, genFx, trName, TRAITS, genOn, marshal, assignGens, EQ, RES, RESN, consumer, freeCiv, effCap, lineOut, manageLines, slotsState, recruit, setTech, techState, techDays, startTech, slotsOf, autoMix, NP, SP, navSup, airOn, recalc, operational, COST, power, mods, setLaw, focusState, startFocus, canWar, setTree, treeOf
+    get N() { return D.N; }, genXP, incSet, INC, guarSet, guarOf, nstRule, navRally, seaReg, seaPres, seaAt, seaInfo, regCoast, regTile, regCenter, seaRegName, regSup, routeSup, AWOK, AWM, blitzG, blitzA, airCmds, airHire, airSet, airK, ATRA, polLv, polSet, polName, POLD, polMax, isCoreOf, genHire, genPromote, ARMY_MAX, terrOf, winterAt, TERRN, adms, admHire, admSet, admK, ATR, indList, icwOpt, icwStart, expOK, expSend, expBack, expList, relOf, relImprove, bunkerInvest, bunkerK, FGOAL, setFocAuto, TFX, famOf, leadProt, inCivil, heirSet, makePeace, ctlDo, MOV, OPS, agBuild, agUpgrade, agFree, agCI, agNet, agMax, opStart, opCancel, opChance, aidSend, isPort, BATT, batForm, batMove, batSplit, batMerge, batDisband, batSup, batPos, batOk, slotsUsed, fuelDemand, trainAdd, trainCancel, trainDeploy, trainFrac, trainDays, trainLoc, setSea, seaDist, NZ, NMIS, NPH, navRange, nBases, nstBase, nstMission, nstRebase, convoyRoutes, routeEff, nstActive, shCount, BAT, TPL_MAX_W, TPL_MAX_N, tplStats, tplInit, tplSave, tplDel, tplOf, recruitTpl, dvSync, dvFront, armyDivs, armyNew, armyAdd, armyFill, armyFree, armyDel, armySet, supplyMap, supplyAt, frontSup, AWM, AWOK, AW_ZONE, awForm, awRebase, awMission, awSplit, awMerge, awDisband, awFree, awCap, awAt, awBase, awBases, awRange, awDays, awPow, awZoneTiles, nstForm, nstMove, nstHome, nstSplit, nstMerge, nstPos, nstDays, homePort, nearAB, garrForm, garrToFront, factoryTile, garrPos, moveDays, garrNew, garrMove, garrSplit, garrMerge, garrDisband, garrFree, garrReach, detTargets, splitDet, splitAgain, mergeDet, retargetDet, facScore, facRank, facLeader, kickFac, slaveRevolt, buildNukes, nkCost, nukeCap, NK_BATCH, NK_DAYS, artFx, bmRange, bmTargets, missileStrike, startChem, setChemShare, chemTargets, gasAttack, chemAffinity, startNuc, setNucShare, nucCost, rusPact, startNuclear, midnight, apocalypse, leaveFac, lostFrac, termChance, planFleet, disbandFleet, FMIS, fpow, warScore, offerTerms, structHit, planInvasion, cancelInvasion, invTargets, invPorts, invCap, invSup, convoys, convoyUsed, convoyNeed, prepDays, sbShare, sbTarget, isPort, tacticalNuke, vDemand, vassalsOf, vLvlName, nukeHell, hellNukers, parousia, submundo, askLaunch, worldDead, openHell, hellCap, allyScore, makeAlly, stateGDP: stateGDPmap, popOf, milCost, econMonth, NUKEBASE, nukeChance, ATRO, get TK() { return TK; }, get GPORT() { return GPORT; }, setGens, genFx, trName, TRAITS, genOn, marshal, assignGens, EQ, RES, RESN, consumer, freeCiv, effCap, lineOut, manageLines, slotsState, recruit, setTech, techState, techDays, startTech, slotsOf, autoMix, NP, SP, navSup, airOn, recalc, operational, COST, power, mods, setLaw, focusState, startFocus, canWar, setTree, treeOf
   };
 })();
 if (typeof module !== 'undefined') module.exports = { SIM, SCEN };
@@ -3978,8 +3990,8 @@ function portraitHtml(c, w = 52) { if (!PORT || !c) return ''; const n = PORT.i[
 function ideaIcon(n) { if (!ICONS || n == null) return ''; const I = ICONS.ideas; return `<span class="ideaic" style="background:url(icons_ideas.webp) ${-(n % I.cols) * I.w}px ${-Math.floor(n / I.cols) * I.h}px"></span>`; }
 const ic = k => `<svg class="i" viewBox="0 0 24 24">${ICON[k]}</svg>`;
 const RAIL = [['pol', 'Política'], ['foc', 'Focos'], ['pes', 'Tecnologia'], ['dip', 'Diplom.'], ['ind', 'Indústria'], ['exe', 'Forças'], ['esp', 'Inteligência'], ['jogo', 'Jogo']];
-const TITLE = { chr: 'Crônica da partida', esp: 'Inteligência e espionagem', trn: 'Recrutamento e posicionamento', nbt: 'Batalha naval', tpl: 'Modelos de divisão', dvl: 'Divisões', nws: 'Notícias', pol: 'Política e leis', foc: 'Árvore de focos nacionais', pes: 'Tecnologias', dip: 'Diplomacia e tensão mundial', ind: 'Indústria e construção', exe: 'Forças armadas', jogo: 'Jogo', est: 'Estado' };
-const MODES = [['pol', 'Político'], ['ideo', 'Ideologia'], ['dip', 'Diplomático'], ['fac', 'Facções'], ['paz', 'Paz e guerra'], ['ind', 'Indústria'], ['eco', 'PIB per capita'], ['res', 'Recursos'], ['ter', 'Terreno'], ['sup', 'Suprimentos'], ['front', 'Frentes']];
+const TITLE = { mar: 'Região marítima', chr: 'Crônica da partida', esp: 'Inteligência e espionagem', trn: 'Recrutamento e posicionamento', nbt: 'Batalha naval', tpl: 'Modelos de divisão', dvl: 'Divisões', nws: 'Notícias', pol: 'Política e leis', foc: 'Árvore de focos nacionais', pes: 'Tecnologias', dip: 'Diplomacia e tensão mundial', ind: 'Indústria e construção', exe: 'Forças armadas', jogo: 'Jogo', est: 'Estado' };
+const MODES = [['pol', 'Político'], ['ideo', 'Ideologia'], ['dip', 'Diplomático'], ['fac', 'Facções'], ['paz', 'Paz e guerra'], ['ind', 'Indústria'], ['eco', 'PIB per capita'], ['res', 'Recursos'], ['ter', 'Terreno'], ['mar', 'Regiões marítimas'], ['sup', 'Suprimentos'], ['front', 'Frentes']];
 $('#rail').innerHTML = RAIL.map(([k, n]) => `<button data-p="${k}">${ic(k)}${n}</button>`).join('');
 $('#modes').innerHTML = `<button id="stbtn" class="on" title="Mostrar divisões dos estados">Estados</button><button id="modebtn">Mapa: Político ▾</button><div id="modelist" hidden>${MODES.map(([k, n]) => `<button data-m="${k}" class="${k === mode ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 
@@ -4081,6 +4093,7 @@ function prepMap(m) {
     for (const f of s.p) { let x = f[0], y = f[1]; P2.moveTo(x, y); for (let k = 2; k < f.length; k += 2) { x += f[k]; y += f[k + 1]; P2.lineTo(x, y); if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } P2.closePath(); x0 = Math.min(x0, f[0]); y0 = Math.min(y0, f[1]); }
     paths.push(P2); bbox.push([x0, y0, x1, y1]);
   }
+  seaPaths = (m.seas || []).map(s => { const P2 = new Path2D(); for (const f of s.p) { let x = f[0], y = f[1]; P2.moveTo(x, y); for (let k = 2; k < f.length; k += 2) { x += f[k]; y += f[k + 1]; P2.lineTo(x, y); } P2.closePath(); } return P2; }); seaCol = null;
   cache = document.createElement('canvas'); cache.width = m.W; cache.height = m.H; cctx = cache.getContext('2d');
   bcan = document.createElement('canvas'); bcan.width = m.W; bcan.height = m.H; bctx = bcan.getContext('2d');
   idc = document.createElement('canvas'); idc.width = m.W; idc.height = m.H; idctx = idc.getContext('2d', { willReadFrequently: true });
@@ -4089,6 +4102,21 @@ function prepMap(m) {
   if (document.fonts) document.fonts.load("20px 'HOI Map'").then(() => { labels = null; request(); }).catch(() => {});
   vpimg = new Image(); vpimg.onload = request; vpimg.src = 'ui/vp.png';
 }
+let seaPaths = [], seaCol = null, seaSel = -1;
+// cores das regiões marítimas: em guerra, a sua supremacia (vermelho → verde); em paz, a marinha que domina a região
+function seaColors() { const wk = Math.floor(S.day / 7); if (seaCol && seaCol.k === wk && seaCol.p === S.player && seaCol.M === M) return seaCol.c; const c = P(), war = c.wars.length > 0, out = [];
+  const navs = S.order.filter(t => { const X = S.C[t]; if (!X.alive) return false; const v = X.navy || {}; return (X.nst || []).length || (v.dd || 0) + (v.cr || 0) + (v.bb || 0) + (v.cv || 0) + (v.ss || 0) > 0; });
+  (M.seas || []).forEach((s, r) => { let best = null, bp = 0, tot = 0; for (const t of navs) { const p = SIM.seaPres(S.C[t], r); tot += p; if (p > bp) { bp = p; best = t; } }
+    if (war) { const v = SIM.regSup(c, r); out.push({ col: `hsl(${Math.round(v * 120)},70%,42%)`, a: 0.55, dom: best, sup: v }); } else out.push({ col: best && bp > 2 ? S.C[best].color : '#2a4a66', a: best && bp > 2 ? Math.min(0.7, 0.25 + bp / Math.max(1, tot) * 0.45) : 0.3, dom: best, sup: null }); });
+  seaCol = { k: wk, p: S.player, M, c: out }; return out; }
+function drawSeas(w, h) { if (!seaPaths.length) return; const cols = seaColors(); ctx.lineJoin = 'round';
+  seaPaths.forEach((P2, r) => { const c = cols[r]; ctx.globalAlpha = c.a; ctx.fillStyle = c.col; ctx.fill(P2); }); ctx.globalAlpha = 1;
+  ctx.lineWidth = 1.2 / cam.z; ctx.strokeStyle = 'rgba(230,240,255,.55)'; seaPaths.forEach(P2 => ctx.stroke(P2));
+  if (seaSel >= 0 && seaPaths[seaSel]) { ctx.lineWidth = 3 / cam.z; ctx.strokeStyle = '#ffd34d'; ctx.stroke(seaPaths[seaSel]); } }
+function drawSeaLabels(w, h) { if (!M.seas) return; const cols = seaColors(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  M.seas.forEach((s, r) => { if (s.a * cam.z * cam.z < 2500) return; const x = SX(s.x), y = SY(s.y); if (x < -80 || x > w + 80 || y < -20 || y > h + 20) return; const fs = Math.max(9, Math.min(15, 7 + cam.z * 2));
+    ctx.font = `600 ${fs}px sans-serif`; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.75)'; ctx.fillStyle = '#e8f1ff'; ctx.strokeText(s.n, x, y); ctx.fillText(s.n, x, y);
+    const c = cols[r]; if (c.sup != null) { const t2 = Math.round(c.sup * 100) + '%'; ctx.font = `700 ${fs - 1}px sans-serif`; ctx.strokeText(t2, x, y + fs + 1); ctx.fillStyle = c.sup >= 0.5 ? '#9be89b' : '#ff9a8a'; ctx.fillText(t2, x, y + fs + 1); } }); }
 let showStates = true, bcan, bctx, idc, idctx, terrain, vpimg, borderT = 0, borderDirty = true;
 // fronteiras nacionais: pinta cada país com uma cor-código e detecta onde a cor muda
 // fronteiras sem rasterizar o mundo a cada mudança: as linhas entre cada par de províncias são calculadas uma vez por mapa;
@@ -4124,6 +4152,7 @@ function stateFill(i) {
   if (mode === 'paz') { const n = o ? o.wars.length : 0; return n ? `hsl(6,${55 + Math.min(n, 5) * 6}%,${44 - Math.min(n, 5) * 4}%)` : '#3f7a56'; }
   if (mode === 'ideo') { if (!o) return '#555'; if (o.tfam && TFAM[o.tfam]) return TFAM[o.tfam].col; return ({ dem: '#4f86c6', fas: '#7a5230', com: '#b8312f', neu: '#8a8a7a' })[o.gov]; }
   if (mode === 'eco') { const ms = M.states[i], pop = ms.mp * (t.mpk == null ? 1 : t.mpk); const pc = pop > 0 ? SIM.stateGDP(i, o) / pop * 1e6 : 0; const v = Math.max(0, Math.min(1, Math.log10(Math.max(100, pc) / 300) / 1.6)); return `hsl(${10 + v * 110},${35 + v * 40}%,${16 + v * 36}%)`; }
+  if (mode === 'mar') return o ? mixHex(o.color, '#3a3a36', 0.6) : '#3a3a36';
   if (mode === 'ter') { const k = SIM.terrOf(i); return ({ p: '#a3a86a', f: '#3f6b3a', h: '#8a7a4e', m: '#7d6f66', j: '#1f5a2e', d: '#d2b46a', u: '#8a8a94', a: '#dfe6ea', s: '#4f6e5e' })[k] || '#888'; }
   if (mode === 'res') { const r = M.states[i].r || {}; const k = Object.keys(r).sort((a, b) => r[b] - r[a])[0]; return k ? ({ oil: '#2a2a2a', steel: '#6d7a86', aluminium: '#b8c4cc', rubber: '#4f7a3a', tungsten: '#8a6a9a', chromium: '#3f8a8a' })[k] || '#777' : '#3a3d3f'; }
   if (mode === 'sup') { const P0 = P(); if (P0 && (t.o === me || (SIM.atWar(me, t.o) ? false : (P0.fac && o && o.fac === P0.fac)))) { const v = SIM.supplyAt(me, i); return v > 0.01 ? `hsl(${Math.round(v * 120)},62%,${30 + v * 14}%)` : '#3a1414'; } return o ? mixHex(o.color, '#1c1d1f', 0.75) : '#1c1d1f'; }
@@ -4285,6 +4314,7 @@ function drawWorld(w, h) {
     for (let i = 0; i < paths.length; i++) { const b = bbox[i]; if (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1) continue; ctx.stroke(paths[i]); }
     ctx.setLineDash([]);
   }
+  if (mode === 'mar') drawSeas(w, h);
   if (!BL) { ctx.imageSmoothingEnabled = cam.z < 2.5; ctx.globalAlpha = Math.min(1, 0.55 + cam.z * 0.2); ctx.drawImage(bcan, 0, 0); ctx.globalAlpha = 1; }
   ctx.restore(); drawBorderLines(w, h); if (FAST) return; // arrasto longo: só mapa e fronteiras, os nomes voltam quando o dedo para
   const me = S.player;
@@ -4292,11 +4322,11 @@ function drawWorld(w, h) {
   const isCap = new Set(); for (const tag of S.order) { const c = S.C[tag]; if (c.alive && c.cap >= 0 && S.t[c.cap].o === tag) isCap.add(c.cap); }
   if (vpimg && vpimg.complete && cam.z > 1.1) S.t.forEach((t, i) => { const v = M.states[i].vp; if (isCap.has(i) || !v || cam.z < 2.2 || (v < 10 && cam.z < 4) || v < 5) return; const s = M.states[i], x = SX(s.x), y = SY(s.y); if (x < -20 || x > w + 20 || y < -20 || y > h + 20) return; const f = (v >= 10 ? 5 : 10) + rel(t.o), sz = v >= 10 ? 15 : 11; ctx.drawImage(vpimg, f * 29, 0, 29, 27, x - sz / 2, y - sz / 2, sz, sz); });
   for (const i of isCap) { const t = S.t[i], c = S.C[t.o]; if (c.nt < 3 && t.o !== me && cam.z < 2) continue; const s = M.states[i]; const x = SX(s.x), y = SY(s.y), sz = t.o === me ? 22 : 18; if (vpimg && vpimg.complete) ctx.drawImage(vpimg, rel(t.o) * 29, 0, 29, 27, x - sz / 2, y - sz / 2, sz, sz * 27 / 29); else star(x, y, '#fff'); }
-  drawLabels(w, h);
+  drawLabels(w, h); if (mode === 'mar') drawSeaLabels(w, h);
 }
 let preT = null, FAST = false, snapStale = 0;
 const warN = () => { let n = 0; for (const t of S.order) n += S.C[t].wars.length; return n; };
-const mapKey = () => cacheVer + '|' + lblVer + '|' + (S ? warN() : 0) + '|' + mode + '|' + showStates + '|' + borderT + '|' + sel;
+const mapKey = () => cacheVer + '|' + lblVer + '|' + (S ? warN() : 0) + '|' + mode + '|' + showStates + '|' + borderT + '|' + sel + '|' + (mode === 'mar' && S ? Math.floor(S.day / 7) + ':' + seaSel : '');
 function snapBuild(w, h, mm) {
   const dpr = mm == null ? Math.min(1.25, devicePixelRatio || 1) : Math.min(2, devicePixelRatio || 1), m = mm != null ? mm : Math.round(Math.max(w, h) * 0.6), W2 = w + 2 * m, H2 = h + 2 * m;
   if (!snapC) { snapC = document.createElement('canvas'); snapX = snapC.getContext('2d', { alpha: false }); }
@@ -4393,7 +4423,7 @@ const up = e => {
   if (pan && !moved && moveMode) { const i = tileAt(e.clientX, e.clientY), ids = moveMode; moveMode = null; pan = null; if (i >= 0) { let ok = 0, why = ''; for (const id of ids) { const r = SIM.garrMove(S.player, id, i); if (r === true) ok++; else why = r || ''; } if (ok) { const g = P().garr.find(q => q.id === ids[0]); toast('Tropas em marcha', (ok > 1 ? ok + ' grupos marcham' : g.nm + ' marcha') + ' para ' + M.states[i].n + ' · ' + (g.arr - S.day) + ' dias.'); } else toast('Ordem cancelada', why || 'Destino fora do alcance.'); } request(); return; }
   if (pan && !moved && !moveMode) { const r0 = cv.getBoundingClientRect(), hb2 = gunAt(e.clientX - r0.left, e.clientY - r0.top); if (hb2) { const c = P(), b = c.bat.find(q => q.id === hb2.id); if (b) { uSel = [{ c, bat: b.id, n: b.n, i: SIM.batPos(b) }]; openPanel('uni'); request(); pan = null; return; } } }
   if (pan && !moved) { const r0 = cv.getBoundingClientRect(), hn = nbAt(e.clientX - r0.left, e.clientY - r0.top); if (hn) { nbSel = hn.id; openPanel('nbt'); request(); pan = null; return; } }
-  if (pan && !moved) { const r = cv.getBoundingClientRect(), hu = unitAt(e.clientX - r.left, e.clientY - r.top); const hb = batAt(e.clientX - r.left, e.clientY - r.top); if (hb) { bSel = +hb.k; openPanel('bat'); request(); pan = null; return; } if (hu) { uSel = hu.list; openPanel('uni'); request(); pan = null; return; } const i = tileAt(e.clientX, e.clientY); sel = i; if (i >= 0) openPanel('est'); request(); }
+  if (pan && !moved) { const r = cv.getBoundingClientRect(), hu = unitAt(e.clientX - r.left, e.clientY - r.top); const hb = batAt(e.clientX - r.left, e.clientY - r.top); if (hb) { bSel = +hb.k; openPanel('bat'); request(); pan = null; return; } if (hu) { uSel = hu.list; openPanel('uni'); request(); pan = null; return; } const i = tileAt(e.clientX, e.clientY); if (mode === 'mar' && i < 0 && M.seas) { const r1 = cv.getBoundingClientRect(), mx = ((((e.clientX - r1.left - cam.x) / cam.z) % M.W) + M.W) % M.W, my = (e.clientY - r1.top - cam.y) / cam.z; let r = -1; for (let k = 0; k < seaPaths.length; k++) if (hit.isPointInPath(seaPaths[k], mx, my)) { r = k; break; } if (r < 0) r = SIM.seaAt(mx, my); if (r >= 0) { seaSel = r; sel = -1; openPanel('mar'); request(); pan = null; return; } } sel = i; if (i >= 0) openPanel('est'); request(); }
   pan = null;
 };
 cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
@@ -5363,8 +5393,8 @@ function renderPanel(soft) {
   if (!panelOpen || !S) return;
   const body = $('#pbody'), st = body.scrollTop, fx = body.querySelector('.ftree') || body.querySelector('.ttree'), fsl = fx ? [fx.scrollLeft, fx.scrollTop] : null;
   if (soft && panel === 'jogo') return;
-  $('#ptitle').textContent = panel === 'est' && sel >= 0 ? M.states[sel].n : panel === 'uni' ? (uSel && uSel.length > 1 ? 'Grupo de exércitos' : 'Unidade') : panel === 'bat' ? 'Batalha' : TITLE[panel];
-  body.innerHTML = ({ chr: pChr, esp: pEsp, trn: pTrn, nbt: pNbt, tpl: pTpl, dvl: pDiv, nws: pNews, bat: pBat, uni: pUni, pol: pPol, foc: pFoc, pes: pPes, dip: pDip, ind: pInd, exe: pExe, jogo: pJogo, est: pEst })[panel]();
+  $('#ptitle').textContent = panel === 'est' && sel >= 0 ? M.states[sel].n : panel === 'mar' && M.seas && M.seas[seaSel] ? M.seas[seaSel].n : panel === 'uni' ? (uSel && uSel.length > 1 ? 'Grupo de exércitos' : 'Unidade') : panel === 'bat' ? 'Batalha' : TITLE[panel];
+  body.innerHTML = ({ mar: pMar, chr: pChr, esp: pEsp, trn: pTrn, nbt: pNbt, tpl: pTpl, dvl: pDiv, nws: pNews, bat: pBat, uni: pUni, pol: pPol, foc: pFoc, pes: pPes, dip: pDip, ind: pInd, exe: pExe, jogo: pJogo, est: pEst })[panel]();
   body.scrollTop = st; const tt2 = body.querySelector('.ttree'); if (tt2 && fsl) { tt2.scrollLeft = fsl[0]; tt2.scrollTop = fsl[1]; } const fx2 = body.querySelector('.ftree'); if (fx2) ftreeInit(fx2);
   bindPanel();
 }
@@ -5590,6 +5620,25 @@ function bindDiv(on, b) {
   b.querySelectorAll('[data-are]').forEach(x => x.onchange = () => { SIM.armySet(S.player, +x.dataset.are, { e: x.value || null }); renderPanel(); request(); });
 }
 let nbSel = 0;
+function pMar() { const r = seaSel, sx = M.seas && M.seas[r]; if (!sx) return '<p class="muted">No modo de mapa "Regiões marítimas", toque no mar.</p>';
+  const c = P(), info = SIM.seaInfo(r), war = c.wars.length > 0, sup = SIM.regSup(c, r), NM = { bb: 'encouraçados', cv: 'porta-aviões', cr: 'cruzadores', dd: 'contratorpedeiros', ss: 'submarinos' };
+  const shs = sh => Object.entries(sh || {}).filter(([k, v]) => v > 0).map(([k, v]) => v + ' ' + NM[k]).join(', ') || 'vazio';
+  const rel = t => t === S.player ? '<span class="pos">você</span>' : SIM.atWar(S.player, t) ? '<span class="neg">inimigo</span>' : (c.fac && S.C[t].fac === c.fac) || S.C[t].overlord === S.player ? '<span class="pos">aliado</span>' : '<span class="muted">neutro</span>';
+  const coast = SIM.regCoast(r), ports = coast.filter(i => S.t[i].dock > 0 || M.states[i].nb > 0), own = coast.filter(i => S.t[i].o === S.player).length;
+  const sv = Math.round(sup * 100), lvl = !war ? 'em paz, ninguém disputa' : sv >= 80 ? 'domínio total' : sv >= 50 ? 'sob seu controle' : sv >= 30 ? 'disputada' : 'dominada pelo inimigo';
+  let h = `<div class="kv"><span>Costa</span><b>${coast.length} estados · ${ports.length} portos · ${own} seus</b>
+  <span>Sua supremacia</span><b class="${war ? (sv >= 50 ? 'pos' : 'neg') : ''}">${war ? sv + '% · ' + lvl : lvl}</b><span>Vizinhas</span><b>${(sx.nb || []).map(k => `<a href="#" data-seasel="${k}">${esc(M.seas[k].n)}</a>`).join(', ') || '—'}</b></div>`;
+  if (war) h += `<div class="bar" style="height:8px;background:#5a2020;border-radius:4px;overflow:hidden;margin:4px 0 8px"><div style="width:${sv}%;height:100%;background:#3c9a4c"></div></div><p class="muted">Como no HOI4: invasões só passam com pelo menos 50% de supremacia em todas as regiões da rota; comboios e frotas sofrem mais onde o inimigo domina. Patrulhas, aviação naval, espiões e a frota perto das bases contam.</p>`;
+  const bat = info.bat; if (bat.length) h += `<h3>Batalhas em curso</h3><div class="opts">${bat.map(id => `<button data-nbt="${id}" class="red">Ver batalha naval</button>`).join('')}</div>`;
+  h += '<h3>Quem está aqui</h3>'; const tot = info.list.reduce((a, x) => a + x.p, 0) || 1;
+  if (!info.list.length) h += '<p class="muted">Nenhuma marinha opera nesta região.</p>';
+  for (const x of info.list) { const X = S.C[x.tag], spy = x.tag === S.player || !SIM.atWar(S.player, x.tag) || (c.ag && c.ag.nets) || x.gs.some(g => (S.nbat || []).some(nb => nb.st === 'on' && (nb.gid === g.id)));
+    h += `<div class="uc"><div class="uh">${flagHtml(X)} <b>${esc(X.name)}</b> · ${rel(x.tag)} <span class="muted">· ${Math.round(x.p / tot * 100)}% do poder naval da região</span></div>`;
+    if (x.gs.length) h += x.gs.map(g => `<p>⚓ <b>${esc(g.nm || 'Grupo')}</b> · ${esc(SIM.NMIS[g.mis] || 'Sem missão')}${g.act ? '' : ' (a caminho / no porto)'} · condição ${Math.round(g.hp * 100)}%<br><span class="muted">${spy ? shs(g.sh) : 'composição desconhecida (sem rede de espiões)'}</span></p>`).join('');
+    else h += `<p class="muted">Sem grupo de missão aqui: conta a frota parada nas bases próximas e a aviação naval ao alcance.</p>`; h += '</div>'; }
+  const mine = (c.nst || []).filter(g => (g.sh.dd || 0) + (g.sh.cr || 0) + (g.sh.bb || 0) + (g.sh.cv || 0) + (g.sh.ss || 0) > 0), tile = SIM.regTile(r);
+  if (mine.length && tile >= 0) { h += `<h3>Mandar frota para cá</h3><div class="row"><select id="mSea">${mine.map(g => `<option value="${g.id}">${esc(g.nm || 'Grupo')} · ${esc(SIM.NMIS[g.mis] || '')}</option>`).join('')}</select></div><div class="opts">${['patrol', 'strike', 'escort', 'raid'].map(m => `<button data-msea="${m}">${SIM.NMIS[m]}</button>`).join('')}</div><p class="muted">O grupo opera perto de ${esc(M.states[tile].n)} (precisa estar no alcance da base).</p>`; }
+  return h; }
 function pNbt() { const nb = (S.nbat || []).find(x => x.id === nbSel); if (!nb) return '<p class="muted">A batalha terminou.</p>'; const A = S.C[nb.a], B = S.C[nb.b], nm = { bb: 'Encouraçados', cv: 'Porta-aviões', cr: 'Cruzadores', dd: 'Contratorpedeiros', ss: 'Submarinos' };
   const side = (c, sh, sh0) => `<div class="uc"><div class="uh">${flagHtml(c)} <b>${esc(c.name)}</b></div><div class="kv">${['bb', 'cv', 'cr', 'dd', 'ss'].filter(k => sh0[k]).map(k => `<span>${nm[k]}</span><b>${sh[k]} de ${sh0[k]}${sh0[k] - sh[k] ? ' <span class="neg">−' + (sh0[k] - sh[k]) + '</span>' : ''}</b>`).join('')}</div></div>`;
   return `<p class="muted">Mar em frente a ${esc(M.states[nb.z].n)} · ${nb.st === 'on' ? 'fase: <b>' + SIM.NPH[nb.ph] + '</b> · dia ' + (S.day - nb.d0 + 1) : 'encerrada' + (nb.win ? ' · vitória de ' + esc(S.C[nb.win].name) : ' · indecisa')}</p><p class="muted">Como no HOI4: primeiro os porta-aviões e submarinos atacam, depois vem o combate de superfície com os canhões dos encouraçados e cruzadores. A batalha acaba quando um lado perde 70% do poder ou recua.</p>
@@ -5935,6 +5984,8 @@ function bindPanel() {
   on('[data-nmis]', x => { const ids = x.dataset.nids.split(',').map(Number), m = x.dataset.nmis; if (m === 'none') { for (const id of ids) SIM.nstMission(S.player, id, 'none'); renderPanel(); request(); return; } moveMode = { navm: ids, mis: m }; closePanel(); toast(SIM.NMIS[m], 'Toque numa província costeira dentro do alcance da base (círculo azul).'); request(); });
   on('[data-nbase]', x => { moveMode = { navb: x.dataset.nbase.split(',').map(Number) }; closePanel(); toast('Base naval', 'Toque num porto seu.'); request(); });
   on('[data-nbt]', x => { nbSel = +x.dataset.nbt; openPanel('nbt'); });
+  on('[data-seasel]', x => { seaSel = +x.dataset.seasel; renderPanel(); request(); });
+  on('[data-msea]', x => { const id = +$('#mSea').value, t = SIM.regTile(seaSel); const r = SIM.nstMission(S.player, id, x.dataset.msea, t); if (r === true) toast(SIM.NMIS[x.dataset.msea], 'O grupo navega para ' + M.seas[seaSel].n + '.'); else toast('Não deu', r || 'Destino inválido.'); renderPanel(); request(); });
   on('[data-nmv]', x => { moveMode = { nav: x.dataset.nmv.split(',').map(Number) }; closePanel(); toast('Navegar', 'Toque numa província costeira no mapa.'); request(); });
   on('[data-nsplit]', x => { SIM.nstSplit(S.player, +x.dataset.nsplit); closePanel(); request(); });
   on('[data-nmerge]', x => { SIM.nstMerge(S.player, x.dataset.nmerge.split(',').map(Number)); closePanel(); request(); });
