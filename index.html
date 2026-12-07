@@ -5370,7 +5370,9 @@ function pNews() {
   return h;
 }
 function pJogo() {
-  return `<div class="row"><button data-p2="chr" class="red">Crônica da partida</button><button id="fs2">Tela cheia</button><button id="nw">Novo jogo</button></div>
+  const V = window.__gameVer, apk = window.FFOta && FFOta.apk ? FFOta.apk() : null;
+  return `<h3>Versão e atualizações</h3><div class="kv"><span>Versão do jogo</span><b>${V ? esc(V.label || '') + ' · ' + verDate(V.v) : '—'}</b>${apk ? `<span>App instalado</span><b>${esc(apk)}</b>` : ''}</div><div class="row"><button id="otaChk">Procurar atualizações</button></div><p class="muted" id="otaMsg">${esc(OTAMSG || 'O jogo baixa as novidades sozinho ao abrir. A versão do app (APK) só muda quando é preciso instalar de novo; o que importa é a versão do jogo acima.')}</p>
+  <div class="row"><button data-p2="chr" class="red">Crônica da partida</button><button id="fs2">Tela cheia</button><button id="nw">Novo jogo</button></div>
   <h3>Música</h3><div class="row"><button id="mOn" class="${MUS.on ? 'on' : ''}">${MUS.on ? '♪ Ligada' : 'Desligada'}</button><label class="muted" style="display:flex;align-items:center;gap:8px;flex:1">Volume <input id="mVol" type="range" min="0" max="100" value="${Math.round(MUS.vol * 100)}" style="flex:1"></label></div>
   <p class="muted">Tocando: <b>${MUS.on ? MUS.name : '—'}</b>${MUS.forced ? ' (escolhida)' : ' (automática: muda com o seu país, a guerra e o Abismo)'}</p>
   <div class="opts"><button data-mus="" class="${!MUS.forced ? 'on' : ''}">Automática</button>${Object.entries(MUS.TH).map(([k, t]) => `<button data-mus="${k}" class="${MUS.forced === k ? 'on' : ''}">${t.n}</button>`).join('')}</div>
@@ -5528,7 +5530,7 @@ function bindPanel() {
     $('#ld').onclick = async () => { try { const st = await unpack($('#code').value.trim()); await useMap(SCEN[st.scen].map || 'ww2'); startWith(st); toast('Save carregado', SIM.dateStr(st.day)); } catch (e) { toast('Código inválido', 'Confira se copiou tudo.'); } };
     $('#nw').onclick = () => { speed = 0; closePanel(); showStart(); };
     $('#cp').onclick = () => { const v = $('#code').value; if (!v) return; navigator.clipboard.writeText(v).then(() => toast('Copiado', v.length + ' caracteres'), () => { $('#code').select(); toast('Selecione e copie', 'O navegador bloqueou a cópia.'); }); };
-    $('#fs2').onclick = goFull;
+    $('#fs2').onclick = goFull; { const b = $('#otaChk'); if (b) b.onclick = otaCheckNow; }
     $('#mOn').onclick = () => { MUS.toggle(!MUS.on); renderPanel(); };
     $('#mVol').oninput = e => MUS.setVol(e.target.value / 100);
     document.querySelectorAll('[data-mus]').forEach(x => x.onclick = () => { if (!MUS.on) MUS.toggle(true); MUS.force(x.dataset.mus); setTimeout(renderPanel, 50); });
@@ -5628,6 +5630,20 @@ fetch('portraits.json').then(r => r.json()).then(p => { PORT = p; }).catch(() =>
 useMap('ww2').then(() => showStart()).catch(() => { $('#start').innerHTML = '<div class="wrap"><div><h1>Frentes de Ferro</h1><p class="lede">Não consegui carregar o mapa. Recarregue a página.</p></div></div>'; });
 }
 // atualização pela nuvem: o app baixa os arquivos novos em segundo plano e avisa aqui
-window.__otaReady = (label, n) => { const el = document.createElement('div'); el.className = 'toast alert'; el.innerHTML = '<b>Atualização baixada</b><span>' + esc(label || 'Nova versão do jogo') + ' · ' + n + ' arquivo(s). Toque aqui para recarregar (o seu jogo salvo continua).</span>';
+// ---------- versão do jogo e "Procurar atualizações" ----------
+let OTAMSG = '';
+const verDate = v => { const d = new Date((+v || 0) * (v > 1e11 ? 1 : 1000)); return isNaN(d) || !v ? '' : d.toLocaleDateString('pt-BR') + ' ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }); };
+fetch('ota.json?t=' + Date.now()).then(r => r.ok ? r.json() : null).then(j => { if (j) { window.__gameVer = { v: j.v, label: j.label }; } }).catch(() => {});
+const OTA_SRC = 'https://raw.githubusercontent.com/cn7258890-crypto/frentes-de-ferro2/main/ota.json';
+const otaSay = m => { OTAMSG = m; const e = document.getElementById('otaMsg'); if (e) e.textContent = m; };
+window.__otaStatus = (k, m) => otaSay(m);
+function otaCheckNow() {
+  if (window.FFOta && FFOta.check) { otaSay('Procurando atualizações…'); FFOta.check(); return; } // app novo: baixa direto
+  otaSay('Procurando atualizações…'); // app antigo ou navegador: só confere a versão
+  fetch(OTA_SRC + '?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => { const V = window.__gameVer;
+    if (V && +j.v <= +V.v) otaSay('Você já tem a versão mais nova: ' + (j.label || '') + ' (' + verDate(j.v) + ').');
+    else otaSay('Há uma versão nova: ' + (j.label || '') + ' (' + verDate(j.v) + '). Feche o app (tire ele da lista de apps recentes) e abra de novo: ele baixa sozinho e avisa quando terminar.'); })
+    .catch(() => otaSay('Sem conexão com o servidor de atualizações.')); }
+window.__otaReady = (label, n) => { otaSay('Atualização baixada: ' + (label || '') + '. Toque no aviso ou feche e abra o app para usar.'); const el = document.createElement('div'); el.className = 'toast alert'; el.innerHTML = '<b>Atualização baixada</b><span>' + esc(label || 'Nova versão do jogo') + ' · ' + n + ' arquivo(s). Toque aqui para recarregar (o seu jogo salvo continua).</span>';
   el.onclick = () => { try { if (S) localStorage.setItem('hoi-save4', JSON.stringify(S)); } catch (e) {} location.reload(); }; $('#toasts').prepend(el); };
 </script></body></html>
