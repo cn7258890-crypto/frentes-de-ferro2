@@ -3383,7 +3383,9 @@ const SIM = (function () {
     }
     if (c.tag === S.player && c.armies) { for (const e in c.fronts) { const F = c.fronts[e]; const A0 = c.armies.find(A => A.e === e && !A.sec && A.air != null); F.air = A0 ? A0.air : null; }
       for (const A of c.armies) { if (!A.e || !A.sec || !c.fronts[A.e]) continue; const F = c.fronts[A.e], m = byE[A.e]; if (!m || F.nav) continue; const nd = (c.dv || []).filter(d => d.ar === A.id).length; if (!nd) continue; // setores: cada exército ataca o seu trecho da frente, com o seu general
-        const dir = { n: [0, -1], s: [0, 1], l: [1, 0], o: [-1, 0] }[A.sec]; if (!dir) continue; let bj = -1, bv = -1e9; for (const [j, v] of m) { if (v.nav) continue; const st = MAP.states[j], val = st.x * dir[0] + st.y * dir[1]; if (val > bv) { bv = val; bj = j; } } if (bj < 0) continue;
+        const dir = { n: [0, -1], s: [0, 1], l: [1, 0], o: [-1, 0] }[A.sec]; let bj = -1, bv = -1e9;
+        if (A.sec === 'tg') { const T = A.tg != null && S.t[A.tg] && S.t[A.tg].o === A.e ? MAP.states[A.tg] : null; if (!T) { A.sec = null; A.tg = null; continue; } for (const [j, v] of m) { if (v.nav) continue; const st = MAP.states[j], val = -Math.hypot(st.x - T.x, st.y - T.y); if (val > bv) { bv = val; bj = j; } } } // objetivo marcado no mapa: o exército ataca pelo trecho mais perto dele
+        else { if (!dir) continue; for (const [j, v] of m) { if (v.nav) continue; const st = MAP.states[j], val = st.x * dir[0] + st.y * dir[1]; if (val > bv) { bv = val; bj = j; } } } if (bj < 0) continue;
         const take = Math.min(nd * 0.95 * (F.dep || 1), Math.max(0, F.d - 1)); if (take < 0.5) continue; F.d -= take; const from = m.get(bj).from; (F.subs || (F.subs = [])).push({ e: A.e, t: bj, from, nav: false, d: take, n: 1, acc: S.t[from].o !== c.tag, ash: 0, gen: A.gen, air: A.air, ar: A.id, sec: A.sec }); } }
     // várias setas por frente, como os planos de batalha do HOI4: as divisões atacam vários estados da linha ao mesmo tempo
     for (const e in c.fronts) { const F = c.fronts[e], m = byE[e], E = C(e); if (F.nav || !m || !E) continue; let extra = [];
@@ -3479,6 +3481,7 @@ const SIM = (function () {
     if ('nm' in o && o.nm) A.nm = String(o.nm).slice(0, 30);
     if ('fm' in o) A.fm = o.fm == null ? null : o.fm;
     if ('sec' in o) A.sec = o.sec || null;
+    if ('tg' in o) A.tg = o.tg == null ? null : o.tg;
     if ('air' in o) { for (const B of c.armies) if (B !== A && B.air === o.air && o.air != null) B.air = null; A.air = o.air == null ? null : o.air; }
     if (A.e && A.gen != null && !A.sec) { for (const e in c.gm) if (c.gm[e] === A.gen) delete c.gm[e]; c.gm[A.e] = A.gen; } operational(c); return true; }
   // multiplicadores do modelo médio das divisões numa frente (só o jogador)
@@ -4511,7 +4514,7 @@ const up = e => {
   if (pan && !moved) { const r = cv.getBoundingClientRect(), hu = unitAt(e.clientX - r.left, e.clientY - r.top); const hb = batAt(e.clientX - r.left, e.clientY - r.top); if (hb) { bSel = +hb.k; openPanel('bat'); request(); pan = null; return; } if (hu) { uSel = hu.list; openPanel('uni'); request(); pan = null; return; } const i = tileAt(e.clientX, e.clientY); if (mode === 'mar' && i < 0 && M.seas) { const r1 = cv.getBoundingClientRect(), mx = ((((e.clientX - r1.left - cam.x) / cam.z) % M.W) + M.W) % M.W, my = (e.clientY - r1.top - cam.y) / cam.z; let r = -1; for (let k = 0; k < seaPaths.length; k++) if (hit.isPointInPath(seaPaths[k], mx, my)) { r = k; break; } if (r < 0) r = SIM.seaAt(mx, my); if (r >= 0) { seaSel = r; sel = -1; openPanel('mar'); request(); pan = null; return; } } sel = i; if (i >= 0) openPanel('est'); request(); }
   pan = null;
 };
-cv.addEventListener('contextmenu', e => { e.preventDefault(); if (!S) return; const i = tileAt(e.clientX, e.clientY); clearTimeout(lp); pan = null; if (i < 0) return; if (S.t[i].o === S.player || SIM.batOk(P(), 'art', i)) batQuick(i, e.clientX, e.clientY); else radial(i, e.clientX, e.clientY); });
+cv.addEventListener('contextmenu', e => { e.preventDefault(); if (!S) return; const i = tileAt(e.clientX, e.clientY); clearTimeout(lp); pan = null; if (i < 0) return; if (S.t[i].o === S.player || SIM.batOk(P(), 'art', i)) batQuick(i, e.clientX, e.clientY); else if (SIM.atWar(S.player, S.t[i].o)) warQuick(i, e.clientX, e.clientY); else radial(i, e.clientX, e.clientY); });
 cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
 cv.addEventListener('wheel', e => { if (!S) return; e.preventDefault(); const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top, z = Math.max(ZMIN(), Math.min(ZMAX, cam.z * (e.deltaY < 0 ? 1.15 : 0.87))); cam.x = mx - (mx - cam.x) * z / cam.z; cam.y = my - (my - cam.y) * z / cam.z; cam.z = z; request(); }, { passive: false });
 
@@ -5437,6 +5440,57 @@ window.__mus = () => MUS._st(); window.__musF = k => MUS.force(k);
 window.__musSeek = x => MUS._seek(x);
 // ---------- menu radial ----------
 function fromFor(i) { return SIM.N[i].map(n => n.j).find(j => S.t[j].o === S.player); }
+// atalho de guerra: botão direito (ou toque longo → Ordens) numa província inimiga
+function warQuick(i, x, y) { const c = P(), t = S.t[i]; if (!c || !t) return; const e = t.o, E = S.C[e]; if (!E || !SIM.atWar(S.player, e)) return radial(i, x, y); closeRadial(); sel = i; request();
+  let Q = document.getElementById('batQ'); if (!Q) { batQuick(i, x, y); Q = document.getElementById('batQ'); }
+  const st = window.__wq && window.__wq.i === i ? window.__wq : (window.__wq = { i, ar: {}, aw: {}, inv: {} }), u = c.u || {}, adj = fromFor(i) != null, gens = c.gens || [], nm = M.states[i].n;
+  const armies = c.armies || [], dvN = A => (c.dv || []).filter(d => d.ar === A.id).length, wings = c.aw || [];
+  for (const A of armies) if (st.ar[A.id] == null) st.ar[A.id] = A.e === e && A.sec === 'tg' && A.tg === i ? 1 : 0;
+  for (const w of wings) if (st.aw[w.id] == null) st.aw[w.id] = w.z === i && w.mis !== 'none' ? 1 : 0;
+  const genOpt = (sel2, fmOnly, lb) => `<option value="">${lb ? lb + ': nenhum' : 'Nenhum'}</option>` + gens.map((g, k) => (fmOnly ? g.fm : !g.fm) ? `<option value="${k}" ${sel2 === k ? 'selected' : ''}>${esc(g.n)} (hab. ${g.sk}${g.fm ? ', marechal' : ''})</option>` : '').join('');
+  let h = `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><b>${flagHtml(E)} ${esc(nm)} · ${esc(E.name)}</b><button id="bqX" style="min-width:40px">✕</button></div>`;
+  // --- ataque terrestre
+  h += `<h3 style="margin:8px 0 4px">Ataque terrestre</h3>`;
+  if (adj) h += `<div class="opts"><button data-wq="atk" class="red">Atacar ${esc(nm)} com a frente</button></div>`;
+  h += `<div class="row"><label>Comandante da frente contra ${esc(E.name)} <select id="wqGm">${genOpt(c.gm && c.gm[e] != null ? c.gm[e] : null, false)}</select></label></div>`;
+  if (armies.length) { h += `<p class="muted" style="margin:4px 0">Marque os exércitos que vão atacar rumo a ${esc(nm)}: cada um entra pela parte da frente mais perto daqui, com o próprio general.</p><div class="glist">` + armies.map(A => `<div class="gr" style="flex-wrap:wrap"><label style="flex:1"><input type="checkbox" data-wqa="${A.id}" ${st.ar[A.id] ? 'checked' : ''}> <b>${esc(A.nm)}</b> · ${dvN(A)} div.${A.e && S.C[A.e] && A.e !== e ? ' · hoje contra ' + esc(S.C[A.e].name) : ''}</label><select data-wqg="${A.id}" title="General">${genOpt(A.gen, false, 'General')}</select>${gens.some(g => g.fm) ? `<select data-wqf="${A.id}" title="Marechal">${genOpt(A.fm, true, 'Marechal')}</select>` : ''}</div>`).join('') + `</div><div class="opts"><button data-wq="arm" class="red">Confirmar exércitos</button></div>`; }
+  else h += '<p class="muted">Sem exércitos criados: as divisões atacam pela frente automática. Crie exércitos em Forças → Divisões para organizar.</p>';
+  // --- invasão naval
+  if (M.states[i].co) { const ports = SIM.invPorts(c).filter(p2 => SIM.invTargets(c, p2).includes(i)), cap = SIM.invCap(c);
+    if (ports.length) { if (st.port == null || !ports.includes(st.port)) st.port = ports.slice().sort((a, b) => Math.hypot(M.states[a].x - M.states[i].x, M.states[a].y - M.states[i].y) - Math.hypot(M.states[b].x - M.states[i].x, M.states[b].y - M.states[i].y))[0];
+      const R = SIM.routeSup(c, st.port, i), nInv = armies.filter(A => st.inv[A.id]).reduce((a, A) => a + dvN(A), 0) || (st.n || Math.min(cap.per, 4));
+      h += `<h3 style="margin:8px 0 4px">Invasão naval</h3><div class="row"><label>Porto <select id="wqP">${ports.map(p2 => `<option value="${p2}" ${p2 === st.port ? 'selected' : ''}>${esc(M.states[p2].n)}</option>`).join('')}</select></label></div>
+      <p class="muted" style="margin:4px 0">Supremacia na rota: <b class="${R.sup >= 0.5 ? 'pos' : 'neg'}">${Math.round(R.sup * 100)}%</b>${R.sup < 0.5 && R.name ? ' · pior região: ' + esc(R.name) : ''} · até ${cap.per} divisões por plano.</p>`;
+      if (armies.length) h += `<div class="glist">${armies.map(A => `<label class="gr"><span><input type="checkbox" data-wqi="${A.id}" ${st.inv[A.id] ? 'checked' : ''}> <b>${esc(A.nm)}</b> · ${dvN(A)} div.</span></label>`).join('')}</div>`;
+      h += `<div class="row"><label>Divisões <input type="number" inputmode="numeric" id="wqN" min="1" max="${cap.per}" value="${Math.max(1, Math.min(cap.per, nInv))}" style="width:70px"></label><button data-wq="inv" class="red">Planejar desembarque</button></div>`; } }
+  // --- paraquedistas
+  if (u.para) { const L = SIM.paraDivs(c), bs = SIM.paraBases(c).filter(b => SIM.paraTargets(c, b).includes(i)); if (L.length && bs.length) h += `<h3 style="margin:8px 0 4px">Paraquedistas</h3><p class="muted" style="margin:4px 0">${L.length} divisões prontas · superioridade aérea aqui ${Math.round(SIM.paraSup(c, i) * 100)}% (precisa de ${Math.round(SIM.PARA_SUP * 100)}%).</p><div class="opts"><button data-wq="para">Saltar aqui com ${Math.min(L.length, Math.floor(SIM.paraTrpFree(c) / 25))} divisões</button></div>`; }
+  // --- aviação
+  h += `<h3 style="margin:8px 0 4px">Aviação sobre ${esc(nm)}</h3>`;
+  const AWK2 = { ftr: 'Caças', cas: 'Apoio aéreo', bmb: 'Bombardeiros', nav: 'Bomb. navais' };
+  const inR = w => Math.hypot(M.states[SIM.awBase(w)].x - M.states[i].x, M.states[SIM.awBase(w)].y - M.states[i].y) <= SIM.awRange(c, w.k);
+  if (wings.length) { h += `<div class="glist">${wings.map(w => `<label class="gr" style="opacity:${inR(w) ? 1 : 0.45}"><span><input type="checkbox" data-wqw="${w.id}" ${st.aw[w.id] ? 'checked' : ''} ${inR(w) ? '' : 'disabled'}> ${AWK2[w.k] || w.k} · <b>${esc(w.nm)}</b> · ${Math.round(w.n)} aviões · ${esc(SIM.AWM[w.mis])}${inR(w) ? '' : ' · fora do alcance'}</span></label>`).join('')}</div>
+    <div class="opts"><button data-wqm="sup">Superioridade aérea</button>${u.bmb ? '<button data-wqm="sb" class="red">Bombardeio estratégico</button>' : ''}${u.cas || u.bmb ? '<button data-wqm="cas">Apoio aéreo aproximado</button><button data-wqm="log">Ataque logístico</button>' : ''}</div><p class="muted" style="margin:4px 0">Cada ala só faz as missões do seu tipo: caças fazem superioridade, bombardeiros fazem bombardeio estratégico.</p>`; }
+  else h += `<p class="muted" style="margin:4px 0">Sem alas formadas: a aviação voa no automático. Dá para mirar o bombardeio estratégico neste país:</p>`;
+  if (u.bmb) h += `<div class="opts"><button data-wq="sbc">Bombardeio estratégico contra ${esc(E.name)} (${Math.round((c.sbShare || 0) * 100)}% hoje)</button></div>`;
+  Q.innerHTML = h; Q.hidden = false; const W = Math.min(440, innerWidth * 0.94); Q.style.left = Math.max(6, Math.min(innerWidth - W - 6, (x || innerWidth / 2) - W / 2)) + 'px'; Q.style.top = '50px';
+  const re = () => warQuick(i, x, y);
+  Q.querySelector('#bqX').onclick = () => { Q.hidden = true; };
+  Q.querySelectorAll('[data-wqa]').forEach(b => b.onchange = () => { st.ar[b.dataset.wqa] = b.checked ? 1 : 0; });
+  Q.querySelectorAll('[data-wqi]').forEach(b => b.onchange = () => { st.inv[b.dataset.wqi] = b.checked ? 1 : 0; re(); });
+  Q.querySelectorAll('[data-wqw]').forEach(b => b.onchange = () => { st.aw[b.dataset.wqw] = b.checked ? 1 : 0; });
+  Q.querySelectorAll('[data-wqg]').forEach(b => b.onchange = () => { SIM.armySet(S.player, +b.dataset.wqg, { gen: b.value === '' ? null : +b.value }); re(); });
+  Q.querySelectorAll('[data-wqf]').forEach(b => b.onchange = () => { SIM.armySet(S.player, +b.dataset.wqf, { fm: b.value === '' ? null : +b.value }); re(); });
+  { const g = Q.querySelector('#wqGm'); if (g) g.onchange = () => { c.gm = c.gm || {}; for (const k in c.gm) if (c.gm[k] === +g.value) delete c.gm[k]; if (g.value === '') delete c.gm[e]; else c.gm[e] = +g.value; SIM.assignGens(c); toast('Comando da frente', g.value === '' ? 'A frente fica sem comandante fixo.' : gens[+g.value].n + ' coordena a frente contra ' + E.name + '.'); re(); }; }
+  { const p2 = Q.querySelector('#wqP'); if (p2) p2.onchange = () => { st.port = +p2.value; re(); }; const n2 = Q.querySelector('#wqN'); if (n2) n2.onchange = () => { st.n = +n2.value; }; }
+  Q.querySelectorAll('[data-wq]').forEach(b => b.onclick = () => { const k = b.dataset.wq;
+    if (k === 'atk') { const f = fromFor(i); if (f != null) order(f, i); Q.hidden = true; return; }
+    if (k === 'arm') { let n = 0; for (const A of armies) { if (st.ar[A.id]) { SIM.armySet(S.player, A.id, { e, sec: 'tg', tg: i }); n++; } else if (A.sec === 'tg' && A.tg === i) SIM.armySet(S.player, A.id, { sec: null, tg: null }); } toast('Exércitos organizados', n ? n + ' exército(s) atacam rumo a ' + nm + '.' : 'Nenhum exército marcado para este objetivo.'); re(); return; }
+    if (k === 'inv') { const n = Math.max(1, +Q.querySelector('#wqN').value || 1), r = SIM.planInvasion(S.player, st.port, i, n); if (typeof r === 'string') toast('Invasão não planejada', r); else { for (const A of armies) if (st.inv[A.id]) SIM.armySet(S.player, A.id, { e }); toast('Invasão planejada', r.n + ' divisões se preparam em ' + M.states[st.port].n + ' para desembarcar em ' + nm + '.'); } re(); return; }
+    if (k === 'para') { const L = SIM.paraDivs(c), bs = SIM.paraBases(c).filter(b2 => SIM.paraTargets(c, b2).includes(i)).sort((a, b2) => Math.hypot(M.states[a].x - M.states[i].x, M.states[a].y - M.states[i].y) - Math.hypot(M.states[b2].x - M.states[i].x, M.states[b2].y - M.states[i].y)); let free = SIM.paraTrpFree(c); const ids = []; for (const d of L) { const nd = SIM.paraNeedT(c, c.tpl.find(T => T.id === d.tp)); if (nd > free) continue; free -= nd; ids.push(d.id); } const r = SIM.paraPlan(S.player, bs[0], i, ids); if (typeof r === 'string') toast('Salto não planejado', r); else { r.go = 1; toast('Operação aerotransportada', ids.length + ' divisões saltam sobre ' + nm + ' quando a preparação terminar e houver ' + Math.round(SIM.PARA_SUP * 100) + '% de superioridade aérea.'); } re(); return; }
+    if (k === 'sbc') { c.sbT = e; if (!(c.sbShare > 0)) c.sbShare = 0.5; toast('Bombardeio estratégico', 'Os bombardeiros longe da frente atacam ' + E.name + ' (' + Math.round(c.sbShare * 100) + '% da força de bombardeio).'); re(); return; } });
+  Q.querySelectorAll('[data-wqm]').forEach(b => b.onclick = () => { const mis = b.dataset.wqm; let ok = 0, why = ''; for (const w of wings) { if (!st.aw[w.id]) continue; const r = SIM.awMission(S.player, w.id, mis, i); if (r === true) ok++; else why = w.nm + ': ' + r; } if (ok) toast(SIM.AWM[mis], ok + ' ala(s) em missão sobre ' + nm + '.' + (why ? ' ' + why : '')); else toast('Nenhuma ala recebeu a missão', why || 'Marque as alas acima.'); request(); re(); });
+}
 // atalho: posicionar artilharia e canhões direto na província (botão direito, ou toque longo → Canhões)
 function batQuick(i, x, y) { const c = P(); if (!c || !S.t[i]) return; closeRadial && closeRadial(); sel = i; request();
   let Q = document.getElementById('batQ'); if (!Q) { Q = document.createElement('div'); Q.id = 'batQ'; Q.style.cssText = 'position:fixed;z-index:40;background:var(--panel,#14181c);border:1px solid #3a4a58;border-radius:10px;padding:10px 12px;box-shadow:0 8px 30px rgba(0,0,0,.6);max-height:86vh;overflow:auto;width:min(440px,94vw);font-size:14px'; document.body.appendChild(Q); }
@@ -5463,6 +5517,7 @@ function radial(i, x, y) {
   const items = [];
   if (mine && t.c === S.player) { items.push(['Civil', () => build('civ', i)], ['Militar', () => build('mil', i)], ['Forte', () => build('fort', i)], ['Base aérea', () => build('ab', i)], ['Infra', () => build('inf', i)]); if (SIM.N[i].some(n => n.nav) || t.nb) items.push(['Estaleiro', () => build('dock', i)]); }
   if (enemy) items.push(['Atacar', () => { const f = fromFor(i); if (f == null) toast('Sem fronteira', 'Esse estado não faz fronteira com você.'); else order(f, i); }]);
+  if (enemy) items.push(['Ordens', () => warQuick(i, x, y)]);
   if (!mine && !enemy && S.C[t.o] && S.C[t.o].alive) items.push(['Guerra', () => war(t.o)]);
   if (t.o === S.player || (SIM.batOk(P(), 'art', i))) items.push(['Canhões', () => batQuick(i, x, y)]);
   items.push(['Info', () => openPanel('est')]);
