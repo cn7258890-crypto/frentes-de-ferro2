@@ -2442,6 +2442,14 @@ const SIM = (function () {
   function omskTick() { const O = C('OMS'); if (!O || !O.alive || O.tag === S.player || !TK) return; // a Liga Negra prefere as armas que mais matam civis
     for (const id of ['white_phosphorus', 'napalm']) { const ix = TK.byId[id]; if (ix != null && !O.tk[ix]) { O.tk[ix] = 1; techStats(O); if (id === 'napalm') news('war', 'Omsk fabrica napalm', 'Fábricas nos Urais produzem napalm e fósforo branco em escala industrial. A Liga Negra não esconde para que servem: "limpar" cidades inteiras.', ['OMS']); break; } }
     if (O.wars.length) { O.inc = O.u.napalm ? 'napalm' : O.u.wp ? 'wp' : null; O.sbP = 'moral'; O.sbShare = Math.max(O.sbShare || 0, 0.6); if ((O.air.bmb || 0) < 60) O.air.bmb = (O.air.bmb || 0) + 8; } }
+  // a Guerra Civil Russa de 1962: todos os senhores da guerra contra os vizinhos (o Cazaquistão fica de fora)
+  function rusWar() { S.flags = S.flags || {}; if (S.flags.rcw62 || SCEN[S.scen].map !== 'tno' || S.day < 3) return; S.flags.rcw62 = 1;
+    const W = t => RUST.has(t) && t !== 'MCW' && C(t) && C(t).alive && !C(t).overlord, pairs = new Set();
+    S.t.forEach((t, i) => { if (!W(t.o)) return; for (const n of D.N[i] || []) { if (n.nav) continue; const o = S.t[n.j].o; if (o !== t.o && W(o)) pairs.add([t.o, o].sort().join('|')); } });
+    let n = 0; for (const k of pairs) { const [a, b] = k.split('|'); if (!atWar(a, b)) { addWar(a, b); n++; } }
+    for (const t of RUST) { const c = C(t); if (c && c.alive && t !== 'MCW' && t !== S.player) { c.ai = c.ai || {}; c.ai.agg = Math.max(c.ai.agg || 0, 0.85); } }
+    { const K = C('KOM'); if (K && K.alive && K.tag !== S.player) { K.divs += 10; K.str = 1; K.equip += 15000; S.t.forEach(x => { if (x.o === 'KOM') x.fort = Math.max(x.fort || 0, 2); }); } } // Komi resiste nas florestas do norte (Gumilyov e Taboritsky)
+    if (n) news('super', 'A Guerra Civil Russa', 'Vinte anos depois da derrota, o que sobrou da Rússia é um mosaico de senhores da guerra, comunas e juntas militares. Cada um se diz o herdeiro legítimo e ninguém espera o vizinho atacar primeiro: de Arkhangelsk ao Pacífico, todos lutam contra todos pelo poder sobre a Rússia. Só a República do Cazaquistão fica de fora.', [...RUST].filter(t => C(t) && C(t).alive).slice(0, 12)); }
   function ofnTick() { omskTick();
     const U = C('USA'); if (!U || !U.alive || U.fac !== 'OFN' || S.scen === 'ww2') return; const AX = ['Einheitspakt', 'Esfera de Co-Prosperidade'];
     const isAx = x => { const X2 = C(x); return X2 && X2.alive && (AX.includes(X2.fac) || (X2.overlord && C(X2.overlord) && AX.includes(C(X2.overlord).fac)) || RCW.includes(x) || x === 'BRG' || x === 'GAF'); };
@@ -4003,7 +4011,7 @@ const SIM = (function () {
     if (S.day % 30 === 20) allianceTick();
     if (S.day % 30 === 25) vassTick();
     if (S.day % 30 === 8) tacticalTick();
-    invTick(); paraTick();
+    invTick(); paraTick(); rusWar();
     if (S.day % 2 === 0) stratBomb();
     if (S.day % 30 === 16) { rebelTick(); polTick(); sancTick(); }
     for (const tag of S.order) { const c = S.C[tag]; if (!c.alive || c.dragons || c.wst || c.abT > 0) continue; const tot = (c.air.ftr || 0) + (c.air.cas || 0) + (c.air.bmb || 0); if (tot < 1) continue; // sem aeroporto, os aviões caem
